@@ -1,26 +1,19 @@
-# GatherIt · 백엔드
+# GatherIt Backend
 
 [서비스 소개](https://www.gatherit.co.kr/) · [App Store](https://apps.apple.com/kr/app/gatherit/id6767410085) · [Google Play](https://play.google.com/store/apps/details?id=com.audora.gatherit)
 
-모임 날짜를 정할 때 링크를 보내면 앱을 설치하지 않은 친구도 가능한 날에 투표할 수 있습니다. 날짜가 정해지면 모임 일정을 개인 일정과 같은 달력에서 확인할 수 있습니다.
+GatherIt은 친구들과 모임 날짜를 정하고 일정을 공유하는 앱입니다. 모임을 만든 사람이 투표 링크를 보내면 앱을 설치하지 않은 친구도 가능한 날을 고를 수 있습니다. 날짜가 정해지면 내 달력에서 다른 약속과 함께 볼 수 있습니다.
 
-서비스를 기획하고 앱과 웹, 백엔드를 개발해 출시했습니다. AWS에 서버를 배포하고 운영하면서 겪은 문제와 관련 코드, 테스트를 이 저장소에 정리했습니다.
+앱과 웹, 서버를 직접 만들어 출시했고 AWS에서 운영하고 있습니다. 여기에는 서버 코드와 테스트, 개발하면서 따로 적어 둔 글을 모았습니다.
 
 ## 개발 기록
 
-### [복합 인덱스를 추가했다가 다시 뺀 이유](docs/cases/index-benchmark-recheck.md)
-
-일정 조회가 빨라진 줄 알았는데, 복합 인덱스를 만든 쪽에서만 테이블 통계를 갱신한 상태였습니다. 로컬 MySQL에서 양쪽의 통계를 모두 갱신하고 실행 계획을 다시 비교했습니다.
-
-### [자동 재시작에 가려진 Metaspace OOM을 찾기까지](docs/cases/metaspace-oom.md)
-
-서버가 정상적으로 응답하는데도 프로세스가 주기적으로 다시 뜨고 있었습니다. 종료 시각과 JVM 로그를 맞춰 보고 힙과 Metaspace에 할당한 메모리를 조정했습니다.
-
-### [서버는 토큰을 갱신했는데 앱이 응답을 받지 못한다면](docs/cases/auth-refresh-recovery.md)
-
-앱을 다시 열었더니 로그인이 풀렸다는 제보에서 시작했습니다. 토큰 갱신 도중 응답이 끊겼을 때 같은 요청을 다시 보내면 이미 발급한 토큰을 받을 수 있도록 했습니다.
-
-[설계 결정 기록](docs/adr/README.md) · [AI 일정 추출과 등록](docs/ai-schedule-import.md) · [알림을 폴링에서 푸시로 바꾼 과정](docs/perf/polling-to-fcm.md)
+- [앱을 다시 열었더니 로그인이 풀려 있었다](docs/cases/auth-refresh-recovery.md)  
+  서버는 새 토큰을 발급했는데 앱에는 이전 토큰만 남아 있었습니다. 다음 날 앱을 열어도 같은 갱신 요청을 재시도할 수 있게 했습니다.
+- [헬스 체크에서 놓친 Metaspace OOM](docs/cases/metaspace-oom.md)  
+  자동 재시작 기록과 JVM 로그를 대조해 Metaspace가 부족했던 시점을 확인했습니다.
+- [복합 인덱스를 다시 뺀 이유](docs/cases/index-benchmark-recheck.md)  
+  실험 결과를 검토하다가 한쪽 테이블에서만 통계를 갱신한 걸 발견했습니다. 양쪽 조건을 맞춰 보니 처음과 결과가 달랐습니다.
 
 ## 서버 구조
 
@@ -35,17 +28,18 @@ Spring Boot REST API
         └── Actuator / Micrometer
 ```
 
-Java 17, Spring Boot, Spring Security, JPA/Hibernate를 사용합니다. 인증, 일정, 투표, 그룹, 사진 등은 `com.gatherit.api`의 도메인별 패키지에 있고 서버는 JAR 하나로 배포합니다.
+Java 17과 Spring Boot로 개발했고 Spring Security와 JPA/Hibernate를 사용합니다. `com.gatherit.api` 아래에서 인증, 일정, 투표, 그룹, 사진을 패키지별로 나눴습니다. 배포할 때는 JAR 하나로 묶습니다. [서버를 하나로 유지한 이유와 분리를 검토한 부분](docs/adr/README.md)을 따로 적었습니다.
 
-- 일정 접근 범위는 연결된 그룹의 멤버십으로 판정합니다. [일정 조회 코드](src/main/java/com/gatherit/api/event/repository/EventRepository.java)
-- 투표 확정과 일정 연결은 `@Version`과 `linkEventOnce`를 사용합니다. 테스트에서는 낙관적 락 충돌과 중복 연결을 확인합니다. [투표 모델](src/main/java/com/gatherit/api/poll/entity/Poll.java), [투표 테스트](src/test/java/com/gatherit/api/poll/service/PollServiceTest.java)
-- AI로 추출한 일정을 저장할 때는 같은 요청 키로 재시도하면 이전 결과를 돌려줍니다. 추출은 Gemini 키가 필요하며 키가 없는 로컬 서버는 추출 요청에 `503`을 반환합니다. [AI 일정 설계](docs/ai-schedule-import.md)
+- **일정 공유** — 일정을 여러 그룹에 공유할 수 있습니다. 사용자가 그중 한 그룹에라도 속하면 [달력 조회 결과](src/main/java/com/gatherit/api/event/repository/EventRepository.java)에 그 일정이 보입니다.
+- **투표 확정** — 같은 투표에 일정이 두 번 연결되지 않도록 [투표 모델](src/main/java/com/gatherit/api/poll/entity/Poll.java)에서 `@Version`과 `linkEventOnce`를 사용합니다. [투표 테스트](src/test/java/com/gatherit/api/poll/service/PollServiceTest.java)에서 낙관적 락 충돌과 중복 연결을 다룹니다.
+- **[AI로 일정 가져오기](docs/ai-schedule-import.md)** — 일정 후보를 추출한 뒤 사용자가 고른 항목만 등록합니다. 등록 요청을 같은 키로 다시 보내면 앞서 저장한 결과를 반환합니다. 로컬에서 Gemini 키를 설정하지 않으면 추출 요청에는 `503`을 반환합니다.
+- **[알림](docs/perf/polling-to-fcm.md)** — 푸시를 받으면 앱에서 알림을 다시 조회합니다. 푸시를 놓칠 때도 있어 주기적인 조회는 간격을 늘려 남겨 뒀습니다.
 
-## 로컬 데모
+## 로컬에서 실행하기
 
-### Docker Compose
+### Docker Compose로 실행
 
-Docker Engine과 Compose가 있다면 저장소 루트에서 실행합니다. `.env.demo`는 최초 한 번 만들고, 같은 MySQL 볼륨을 다시 사용할 때는 같은 값을 사용합니다.
+Docker Engine과 Compose가 설치돼 있다면 저장소 루트에서 다음 명령을 실행하세요. 처음에 만든 `.env.demo`는 같은 MySQL 볼륨을 쓰는 동안 그대로 둡니다.
 
 ```sh
 if [ ! -e .env.demo ]; then
@@ -60,11 +54,13 @@ docker compose --env-file .env.demo ps
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-API는 `127.0.0.1:8080`에 표시되고, MySQL은 Compose 네트워크 안에서 접근합니다. 다른 포트가 필요하면 `.env.demo`에 `DEMO_API_PORT=8084`를 추가한 뒤 health 주소도 맞춥니다. `docker compose --env-file .env.demo down`은 MySQL 볼륨을 보존합니다. 데모 사진은 컨테이너를 제거하면 사라집니다.
+API는 `127.0.0.1:8080`에서 열리고 MySQL은 Compose 네트워크 안에서만 접근할 수 있습니다. 포트가 겹치면 `.env.demo`에 `DEMO_API_PORT=8084`를 추가하고 위 `curl` 명령의 포트도 바꿔 주세요.
 
-### JDK 17과 MySQL 8.4
+`docker compose --env-file .env.demo down`으로 종료하면 MySQL 볼륨은 남지만 컨테이너에 저장된 데모 사진은 삭제됩니다.
 
-로컬에서 실행 중인 MySQL 8.4에 빈 스키마와 TLS로 접속할 전용 사용자를 준비합니다. 다음 SQL의 비밀번호 자리에는 새 로컬 비밀번호를 입력합니다.
+### JDK 17과 MySQL 8.4로 직접 실행
+
+로컬 MySQL에 빈 스키마와 TLS로 접속할 계정을 만듭니다. `<local DB password>`는 로컬에서 쓸 새 비밀번호로 바꿔 주세요.
 
 ```sql
 CREATE DATABASE gatherit CHARACTER SET utf8mb4;
@@ -82,7 +78,9 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-별도 터미널에서 `curl -fsS http://127.0.0.1:8080/actuator/health`를 실행하고 `UP`을 확인합니다. [Swagger UI](http://127.0.0.1:8080/swagger-ui.html)에서 회원가입과 로그인, 개인 캘린더 일정 생성과 조회를 실행할 수 있습니다. 발급된 access token은 Swagger의 인증 입력에 사용합니다. Windows에서는 설정 파일을 복사해 같은 환경 변수를 지정한 다음 `gradlew.bat`을 사용합니다.
+다른 터미널에서 `curl -fsS http://127.0.0.1:8080/actuator/health`를 실행해 `UP`이 나오면 [Swagger UI](http://127.0.0.1:8080/swagger-ui.html)를 엽니다. 회원가입 후 로그인하고 발급받은 액세스 토큰을 인증란에 넣으면 개인 달력에 일정을 등록하고 조회할 수 있습니다.
+
+Windows에서는 같은 설정 파일을 복사하고 환경 변수를 지정한 뒤 `gradlew.bat`으로 실행합니다.
 
 ## 테스트
 
@@ -91,6 +89,12 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 python3 -m unittest discover -s deploy -p 'test_*.py'
 ```
 
-- Mockito 단위 테스트와 H2 기반 JPA 트랜잭션 회귀 테스트가 있습니다. MySQL 통합 테스트는 Docker가 필요하며 로컬에 Docker가 없으면 해당 테스트 클래스는 생략됩니다.
-- CI는 JDK 17 빌드, MySQL 통합 검사, JaCoCo 커버리지, JAR의 빌드 정보와 로컬 설정 파일 제외 여부를 확인합니다. Docker Compose 데모에서는 health, 인증이 필요한 경로, OpenAPI 경로와 실제 DB 테이블이 데모 계약과 맞는지 검사합니다. [기능 CI](.github/workflows/ci.yml)
-- [MySQL 호환 검증](deploy/db-compat/README.md)은 샘플 스키마와 합성 데이터로 두 Hibernate 세대의 호환성을 검사합니다. [런타임 의존성 검사](.github/workflows/security.yml)는 패키징된 JAR의 라이브러리를 OSV와 대조합니다.
+단위 테스트에는 Mockito를 쓰고, JPA 트랜잭션은 H2에서 확인합니다. Docker가 없는 환경에서는 MySQL 통합 테스트를 건너뜁니다.
+
+[GitHub Actions](.github/workflows/ci.yml)에서는 JDK 17로 빌드하고 MySQL 통합 테스트와 JaCoCo 리포트 생성을 진행합니다. JAR에 빌드 정보가 들어갔는지, 로컬 설정 파일이 빠졌는지도 확인합니다. Compose로 데모 서버를 띄운 뒤에는 상태 확인 요청, 인증이 필요한 API, OpenAPI 경로, DB 테이블을 점검합니다.
+
+- [빌드와 배포 전 확인하는 항목](deploy/README.md)
+- [같은 MySQL 데이터를 두 버전의 Hibernate로 읽고 쓰는 테스트](deploy/db-compat/README.md)
+- [JAR에 포함된 라이브러리를 OSV와 대조하는 작업](.github/workflows/security.yml)
+
+[변경 기록](CHANGELOG.md) · [보안 문제 제보](SECURITY.md)

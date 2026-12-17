@@ -1,36 +1,25 @@
-# ADR 0001 — 단일 Spring Boot 배포와 도메인 패키지 분리
+# ADR 0001 · 도메인별로 패키지를 나누고 JAR 하나로 배포한다
 
-- 상태: 채택
+**채택**
 
-## 맥락
+GatherIt에서는 투표로 날짜를 정하면 그 결과를 일정에 연결한다. 누가 그 일정을 볼 수 있고 누구에게 알림을 보낼지는 그룹 멤버십에 달려 있다. 투표, 일정, 알림을 각각 서비스로 나누면 이 과정에서 어느 서비스가 어떤 데이터를 갖고, 중간에 호출이 끊겼을 때 어디까지 되돌릴지 정해야 한다.
 
-GatherIt은 개인이 개발하고 운영하는 서비스입니다. 그룹, 일정, 투표, 알림은 같은 사용자와 데이터에 의존합니다. 여러 팀의 독립 배포를 위한 조직 경계는 없습니다.
+혼자 개발하고 운영하다 보니 여러 팀이 각자 배포할 필요도 없었다. 서비스 간 인증부터 배포 순서, 모니터링, 롤백까지 따로 관리하는 비용을 감안해 지금은 Spring Boot 애플리케이션 하나로 배포하고, 함께 바뀌어야 하는 데이터는 같은 DB 트랜잭션에서 처리할 수 있게 했다. 이 구조로 운영 트래픽을 얼마나 감당할 수 있는지는 별도로 측정해야 한다.
 
-서비스를 나누면 데이터 소유권, 서비스 간 인증, 통신 실패, 배포 순서, 관측과 롤백을 함께 설계해야 합니다. 현재는 이 비용을 부담하기보다 한 애플리케이션의 트랜잭션 안에서 기능을 유지하기로 했습니다. 이 결정은 운영 용량이나 대규모 트래픽을 검증했다는 주장과는 별개입니다.
+## 패키지를 나눠도 남는 의존성
 
-## 결정과 현재 구현
+`auth`, `group`, `event`, `poll`, `notification`, `photo`, `ai` 등으로 패키지를 나눴다. 여기서 모듈러 모놀리스라고 부르는 범위는 이 정도다. [Gradle 설정](../../build.gradle)에서 모듈을 따로 두거나 Spring Modulith, ArchUnit으로 패키지 간 의존성을 검사하지는 않는다.
 
-`auth`, `group`, `event`, `poll`, `notification`, `photo`, `ai` 등 도메인별 패키지를 사용하고, Spring Boot JAR 하나로 배포합니다. 여기서 모듈러 모놀리스라는 표현은 패키지 중심의 코드 구성 의도를 뜻합니다. 별도 Gradle 모듈, Spring Modulith 검증, ArchUnit 의존성 규칙으로 경계를 강제하지는 않습니다.
+사진 저장과 일정 추출만 비교해 봐도 차이가 있다. [`PhotoStorage`](../../src/main/java/com/gatherit/api/photo/storage/PhotoStorage.java)는 인터페이스 뒤에 로컬 디스크와 S3 구현을 두고 골라 쓴다. AI 쪽에서 `LlmExtractor`로 분리한 부분은 외부 모델 호출까지다. [`AiScheduleService`](../../src/main/java/com/gatherit/api/ai/service/AiScheduleService.java)는 여전히 일정 서비스와 일정 저장소, 사용량 저장소를 직접 참조한다. 이 패키지를 통째로 떼어 내려면 코드 의존성부터 주고받을 데이터까지 다시 정해야 한다.
 
-격리 수준은 부분마다 다릅니다.
+## 인스턴스를 늘리면 생기는 문제
 
-- `PhotoStorage`는 인터페이스이며 로컬 디스크/S3 구현을 선택할 수 있습니다.
-- `LlmExtractor`는 외부 추출 호출을 추상화합니다. 그러나 `AiScheduleService`는 일정 서비스와 저장소와 사용량 저장소를 직접 참조합니다.
-- `RefreshTokenStore`는 현재 JPA/MySQL 영속 저장소입니다. 사용자 행과 refresh 행의 잠금에 의존하는 구체 클래스이며 Caffeine 세션 캐시가 아닙니다.
-- `RateLimitFilter`와 초대 토큰 등 일부 상태는 Caffeine 인메모리입니다. 특히 rate limit은 필터 안에 카운터 구현이 있으므로 Redis를 바로 끼워 넣는 어댑터 구조로 검증된 상태가 아닙니다.
+[`RefreshTokenStore`](../../src/main/java/com/gatherit/api/auth/service/RefreshTokenStore.java)는 JPA로 MySQL에 리프레시 토큰을 저장한다. 이 클래스는 토큰을 갱신할 때 사용자 행을 먼저 잠그고 리프레시 토큰 행을 잠근다. 세션은 DB에서 공유할 수 있어도 [`RateLimitFilter`](../../src/main/java/com/gatherit/api/common/ratelimit/RateLimitFilter.java)의 요청 횟수와 초대 토큰은 각 JVM의 Caffeine 캐시에만 남는다. 요청이 다른 인스턴스로 가면 이전 요청 횟수나 초대 토큰을 찾지 못할 수 있다. 특히 요청 횟수를 세는 코드가 필터 안에 있어 Redis로 옮기려면 필터도 수정해야 한다.
 
-## 결과와 제약
+스케줄러가 인스턴스마다 같은 작업을 실행할 수 있고, 배포 중에는 구버전과 신버전이 동시에 떠 있을 수 있다. 푸시가 누락됐을 때 어떻게 재시도할지도 정해야 한다. 지금 쓰는 `@Async`는 같은 프로세스의 다른 스레드에 작업을 맡긴다. 별도 큐에 작업이 남지 않아 프로세스가 종료되면 전달을 보장할 수 없다.
 
-하나의 배포와 DB 트랜잭션을 관리할 수 있지만, 특정 도메인만 독립적으로 배포하거나 확장할 수 없고, JVM 장애의 영향도 함께 받습니다. 패키지 간 직접 의존성도 있어 서비스 추출에는 코드와 데이터 계약을 다시 정리해야 합니다.
+## 언제 서비스를 나눌까
 
-다중 인스턴스 전환 시 refresh 세션이 DB에 있다는 사실만으로 모든 준비가 끝나지는 않습니다. 인메모리 rate limit과 초대 상태, 스케줄러의 중복 실행, 푸시 전달과 재시도, 기존 버전과 새 버전의 동시 실행을 별도로 검토해야 합니다. 단일 프로세스의 `@Async`는 별도 작업 큐나 전달 보장을 제공하지 않습니다.
+지금은 특정 기능만 따로 배포하거나 확장할 수 없고 JVM이 죽으면 다른 API도 같이 멈춘다. 한 기능의 부하나 장애가 다른 API에 영향을 주거나 독립 배포가 자주 필요해지면 분리를 다시 검토한다.
 
-## 재검토 조건
-
-도메인별 부하나 장애가 다른 API에 영향을 주거나 독립 배포 필요가 반복될 때 분리를 검토합니다. 먼저 타임아웃과 풀 및 큐의 한도를 점검하고, 관측으로 병목을 확인한 뒤, 데이터 소유권과 실패 복구 계약을 정해 분리 여부를 결정합니다. [AI 추출 분리 제안](0003-ai-service-msa-split.md)은 이 과정의 후보이며 아직 구현하지 않았습니다.
-
-## 코드 근거
-
-- [Gradle 설정](../../build.gradle)
-- [RefreshTokenStore](../../src/main/java/com/gatherit/api/auth/service/RefreshTokenStore.java), [RateLimitFilter](../../src/main/java/com/gatherit/api/common/ratelimit/RateLimitFilter.java)
-- [PhotoStorage](../../src/main/java/com/gatherit/api/photo/storage/PhotoStorage.java), [AiScheduleService](../../src/main/java/com/gatherit/api/ai/service/AiScheduleService.java)
+먼저 타임아웃과 풀, 큐의 한도를 점검하고 어디서 요청이 밀리는지 측정할 생각이다. 그래도 분리가 필요하면 어느 쪽이 데이터를 관리하고 실패했을 때 어떻게 복구할지부터 정한다. [AI 추출 분리 제안](0003-ai-service-msa-split.md)도 그때 검토할 후보로 남겨 뒀다.
