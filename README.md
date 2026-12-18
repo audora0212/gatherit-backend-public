@@ -1,6 +1,6 @@
 # GatherIt Backend
 
-[서비스 소개](https://www.gatherit.co.kr/) · [App Store](https://apps.apple.com/kr/app/gatherit/id6767410085) · [Google Play](https://play.google.com/store/apps/details?id=com.audora.gatherit)
+[서비스 소개](https://www.gatherit.co.kr/) | [App Store](https://apps.apple.com/kr/app/gatherit/id6767410085) | [Google Play](https://play.google.com/store/apps/details?id=com.audora.gatherit)
 
 GatherIt은 친구들과 모임 날짜를 정하고 일정을 공유하는 앱입니다. 모임을 만든 사람이 투표 링크를 보내면 앱을 설치하지 않은 친구도 가능한 날을 고를 수 있습니다. 날짜가 정해지면 내 달력에서 다른 약속과 함께 볼 수 있습니다.
 
@@ -97,4 +97,4 @@ python3 -m unittest discover -s deploy -p 'test_*.py'
 - [같은 MySQL 데이터를 두 버전의 Hibernate로 읽고 쓰는 테스트](deploy/db-compat/README.md)
 - [JAR에 포함된 라이브러리를 OSV와 대조하는 작업](.github/workflows/security.yml)
 
-[변경 기록](CHANGELOG.md) · [보안 문제 제보](SECURITY.md)
+[변경 기록](CHANGELOG.md) | [보안 문제 제보](SECURITY.md)

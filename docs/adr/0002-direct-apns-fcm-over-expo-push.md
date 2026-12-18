@@ -1,4 +1,4 @@
-# ADR 0002 · Expo 앱에서 APNs와 FCM으로 직접 푸시 보내기
+# ADR 0002. Expo 앱에서 APNs와 FCM으로 직접 푸시 보내기
 
 **채택**
 
