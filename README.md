@@ -8,7 +8,7 @@ GatherIt은 친구들과 모임 날짜를 정하고 일정을 공유하는 앱�
 
 ## 개발 기록
 
-- [앱을 다시 열었더니 로그인이 풀려 있었다](docs/cases/auth-refresh-recovery.md)  
+- [앱을 다시 열었더니 로그인이 풀려 있던 문제](docs/cases/auth-refresh-recovery.md)  
   서버는 새 토큰을 발급했는데 앱에는 이전 토큰만 남아 있었습니다. 다음 날 앱을 열어도 같은 갱신 요청을 재시도할 수 있게 했습니다.
 - [헬스 체크에서 놓친 Metaspace OOM](docs/cases/metaspace-oom.md)  
   자동 재시작 기록과 JVM 로그를 대조해 Metaspace가 부족했던 시점을 확인했습니다.
